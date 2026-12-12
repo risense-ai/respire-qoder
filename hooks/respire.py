@@ -960,6 +960,47 @@ def _shell_words(command: str) -> list:
     return tokens
 
 
+def _shell_command_head(tokens: list, head: int) -> int:
+    """Skip assignments and command wrappers, including their option operands."""
+    options = {
+        "timeout": {"-s", "--signal", "-k", "--kill-after"},
+        "sudo": {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-D", "--chdir", "-C"},
+        "nice": {"-n", "--adjustment"},
+        "nohup": set(), "time": {"-o"},
+        "env": {"-u", "--unset", "-C", "--chdir"},
+        "command": set(), "exec": {"-a"}, "busybox": set(),
+    }
+    while head < len(tokens) and not tokens[head][2]:
+        value = tokens[head][0]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])?\+?=", value):
+            head += 1
+            continue
+        executable = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if executable.endswith(".exe"):
+            executable = executable[:-4]
+        if executable not in options:
+            break
+        wrapper = head
+        head += 1
+        while head < len(tokens) and not tokens[head][2]:
+            option = tokens[head][0]
+            # env split strings need recursive payload parsing rather than prefix removal.
+            if executable == "env" and (option.startswith("-S") or option.split("=", 1)[0] == "--split-string"):
+                return wrapper
+            if not option.startswith("-") or option == "-":
+                break
+            head += 1
+            if option == "--":
+                break
+            if option in options[executable]:
+                if head >= len(tokens) or tokens[head][2]:
+                    return head
+                head += 1
+        if executable == "timeout" and head < len(tokens) and not tokens[head][2]:
+            head += 1
+    return head
+
+
 def _shell_payloads(tokens: list):
     """Inspect shell command strings without evaluating them."""
     pending = [tokens]
@@ -971,13 +1012,14 @@ def _shell_payloads(tokens: list):
             if operator:
                 head = index + 1
                 continue
+            if index == head:
+                head = _shell_command_head(words, head)
+            if index != head:
+                continue
             executable = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
             if executable.endswith(".exe"):
                 executable = executable[:-4]
-            prefix = words[head][0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-            if prefix.endswith(".exe"):
-                prefix = prefix[:-4]
-            if executable not in shells or (index != head and prefix not in ("env", "busybox", "command", "exec", "eval")):
+            if executable not in shells:
                 continue
             for option_index in range(index if executable == "eval" else index + 1, len(words)):
                 option, _, separator, _ = words[option_index]
@@ -1256,11 +1298,18 @@ def on_pre_tool_use(data: dict):
             return ""
         nested_tokens = []
         for nested in [tokens] + list(_shell_payloads(tokens)):
-            nested_values = [token[0] for token in nested]
-            has_http = any(value.replace("\\", "/").rsplit("/", 1)[-1].lower() in ("curl", "curl.exe", "wget", "wget.exe")
-                           and (index == 0 or nested[index - 1][2]
-                                or nested_values[0] in ("env", "busybox", "command", "exec", "eval"))
-                           for index, value in enumerate(nested_values))
+            nested_values = []
+            has_http, head = False, 0
+            for index, (value, _, operator, _) in enumerate(nested):
+                if operator:
+                    head = index + 1
+                elif index == head:
+                    head = _shell_command_head(nested, head)
+                    if index == head:
+                        executable = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                        has_http |= executable in ("curl", "curl.exe", "wget", "wget.exe")
+                if index >= head:
+                    nested_values.append(value)
             # Config files and interpolation can hide both the method and destination.
             http_intent = any(value.startswith(("--request", "--data", "--json", "--form", "--upload-file",
                                                "--post-data", "--post-file", "--method", "--body-data", "--body-file"))

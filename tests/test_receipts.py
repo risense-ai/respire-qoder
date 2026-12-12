@@ -186,6 +186,63 @@ class ReceiptFlow(RuntimeCase):
                     self.assertIsInstance(output, dict)
                     self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_http_command_prefixes_are_checked(self):
+        for prefix in ("VAR=1", "VAR+=1", "VAR[0]=1", "VAR[0]+=1",
+                       "timeout 5", "timeout -s KILL 5", "timeout -k 1 5",
+                       "timeout -s KILL -k 1 5", "timeout --signal=KILL --kill-after=1 5",
+                       "timeout -sKILL -k1 5", "timeout --signal KILL --kill-after 1 -- 5",
+                       "sudo", "sudo -u root", "sudo -g staff", "sudo -h host",
+                       "sudo -p 'Password: '", "sudo -D /tmp", "sudo -C 3", "sudo.exe -C 3",
+                       "sudo -u root -g staff -h host -p 'Password: ' -D /tmp",
+                       "sudo --user=root --group staff --host host --prompt prompt --chdir /tmp --",
+                       "nice", "nice -n 5", "nice --adjustment=5", "nohup", "time", "time -p",
+                       "time -o timing.log", "time.exe -o timing.log", "time -o timing.log sudo -C 3",
+                       "env", "env -i", "env -u VAR", "env -C /tmp",
+                       "env -i -u VAR -C /tmp", "env --unset VAR --chdir=/tmp --",
+                       "command", "command -p", "exec", "exec -a name", "exec -a curl --",
+                       "env VAR=1", "VAR+=1 sudo -u root timeout -s KILL -k 1 5",
+                       "env -i command -p exec -a name nice -n 5 nohup time -p timeout 5",
+                       "/usr/bin/timeout 5", "sudo.exe -u root", "true; timeout 5",
+                       "true && env -i", "true | command -p", "true\nexec -a name"):
+            with self.subTest(prefix=prefix):
+                for script in ('curl -X POST "$URL" -d @body', 'curl -K cfg',
+                               'wget --post-data=fact "$URL"',
+                               "bash -c 'curl -K cfg'", "sh -c 'wget --post-data=fact \"$URL\"'",
+                               "bash -c 'env -i command -p exec -a name curl -K cfg'"):
+                    command = prefix + " " + script
+                    with self.subTest(command=command):
+                        output = R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}})
+                        self.assertIsInstance(output, dict)
+                        self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+                for script in ('curl -s https://api.example.com/repos/$ID',
+                               'wget https://example.com', "bash -c 'git status'",
+                               "echo curl -K cfg", "echo bash -c 'curl -K cfg'",
+                               "bash -c 'echo curl -K cfg'"):
+                    command = prefix + " " + script
+                    with self.subTest(command=command):
+                        self.assertEqual(R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}}), "")
+
+    def test_wrapper_operands_are_not_commands(self):
+        for command in ("sudo -u curl -g bash -h sh -p pwsh -D /tmp echo --config cfg",
+                        "env -u curl -C /tmp echo --config cfg",
+                        "exec -a curl echo --config cfg",
+                        "exec -a bash printf -c 'curl -K cfg'",
+                        "sudo -u bash echo -c 'curl -K cfg'",
+                        "env -u bash printf -c 'curl -K cfg'",
+                        "time -o curl echo --config cfg",
+                        "time -o bash printf -c 'curl -K cfg'",
+                        "timeout", "timeout -s", "sudo -u", "sudo -C", "time -o", "env -u", "exec -a"):
+            with self.subTest(command=command):
+                self.assertEqual(R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}}), "")
+        for command in ("sudo -u; curl -K cfg", "timeout -s; curl -K cfg",
+                        "env -u; bash -c 'curl -K cfg'", "exec -a; sh -c 'curl -K cfg'",
+                        "sudo -u root env -i -u VAR -C /tmp -S 'curl -K cfg'",
+                        "timeout 5 env -i --split-string='sh -c \"curl -K cfg\"'"):
+            with self.subTest(command=command):
+                output = R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}})
+                self.assertIsInstance(output, dict)
+                self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_nested_shell_variable_interpolation_is_denied(self):
         scripts = (
             'curl -X POST $URL -d @body',
