@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-from respire_runtime import RuntimeClient, RuntimeError, TIMEOUTS, _local, contains_secret
+from respire_runtime import RuntimeClient, RuntimeError, TIMEOUTS, _local, _request_path, contains_secret
 
 
 IDENTITY = {"account_id": "test-account", "instance_id": "test-instance", "generation": 4}
@@ -252,10 +252,17 @@ class ClientTests(unittest.TestCase):
 
     def test_invalid_paths_precede_discovery(self):
         self.file("runtime/endpoint.json", "invalid discovery must not be read")
-        for path in ("https://example.invalid/v1/memories", "/v1/../../other",
-                     "/v1/escape#fragment", "/v1/../auth/handshake", "/v1/\\other"):
+        for path in ("https://example.invalid/v1/memories", "//example.invalid/v1/memories",
+                     "/v1/./memories", "/v1/../../other", "/v1/escape#fragment",
+                     "/v1/../auth/handshake", "/v1/\\other"):
             self.error("invalid_path", lambda: self.client().request("POST", path, {"content": "ordinary"}))
         self.assertEqual(self.calls, [])
+
+    def test_request_path_preserves_resolve_query(self):
+        path = "/v1/memories/resolve?prefix=abc%20%26%2F%3F"
+        self.assertEqual(_request_path(path), path)
+        self.client(url=self.url).resolve("abc &/?")
+        self.assertEqual(self.calls[-1]["path"], path)
 
     def test_transport_errors_preserve_causes(self):
         for cause in (OSError("fixture connection failed"), http.client.HTTPException("fixture protocol failed"),

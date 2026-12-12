@@ -90,9 +90,10 @@ def _optional_file(path):
 def _request_path(path):
     route = urlsplit(path)
     if (not path.startswith("/v1/") or "\\" in path
-            or route.fragment or any(part in (".", "..") for part in route.path.split("/"))):
+            or route.scheme or route.netloc or route.fragment
+            or any(part in (".", "..") for part in route.path.split("/"))):
         raise RuntimeError("invalid_path", "Only Runtime /v1/ paths are allowed")
-    return route.path
+    return "{}?{}".format(route.path, route.query) if route.query else route.path
 
 
 def _scope(value):
@@ -265,7 +266,8 @@ class RuntimeClient:
         method = method.upper()
         if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
             raise RuntimeError("invalid_method", "Unsupported HTTP method")
-        route = _request_path(path)
+        path = _request_path(path)
+        route = urlsplit(path).path
         body = None if body is None else json.loads(json.dumps(body, ensure_ascii=False))
         if contains_secret(body):
             raise RuntimeError("contains_secret", "Remove credentials before submitting this payload")
