@@ -19,4 +19,4 @@ if [ -z "${PYTHON:-}" ]; then
   exit 1
 fi
 cd "$ROOT"
-exec "$PYTHON" -B -m unittest discover -s tests -p 'test_hooks.py' -v
+exec "$PYTHON" -B tests/test_hooks.py -v

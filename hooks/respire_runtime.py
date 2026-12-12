@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import json
 import math
 import os
@@ -65,7 +66,12 @@ def _origin(value):
 
 def _local(url):
     host = urlsplit(url).hostname
-    return host in ("localhost", "::1") or bool(re.fullmatch(r"127(?:\.\d{1,3}){3}", host))
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _port_url(port):

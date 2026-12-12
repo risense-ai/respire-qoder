@@ -164,6 +164,7 @@ class ReceiptFlow(RuntimeCase):
 
     def test_nested_shell_curl_config_is_denied(self):
         wrappers = (
+            "{script}",
             "bash -c '{script}'", "bash -lc '{script}'", "bash -ec '{script}'",
             "sh -c '{script}'", "sh -lc '{script}'", "zsh -lc '{script}'", "dash -c '{script}'",
             'cmd /c "{script}"', 'cmd.exe /C "{script}"',
@@ -178,7 +179,7 @@ class ReceiptFlow(RuntimeCase):
             'pwsh -Command "cmd /c \'{script}\'"',
         )
         for wrapper in wrappers:
-            for option in ("-K cfg", "-Kcfg", "-sSKcfg", "--config cfg", "--config=cfg"):
+            for option in ("-K cfg", "-K /tmp/cfg", "-Kcfg", "-sSKcfg", "--config cfg", "--config=cfg"):
                 command = wrapper.format(script=f"curl {option}")
                 with self.subTest(command=command):
                     output = R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}})
@@ -187,11 +188,19 @@ class ReceiptFlow(RuntimeCase):
 
     def test_nested_shell_variable_interpolation_is_denied(self):
         scripts = (
+            'curl -X POST $URL -d @body',
+            'curl --request=POST $URL',
+            'curl -d @body $URL',
+            'curl --json @body $URL',
+            'curl -F content=fact $URL',
+            'curl -T body $URL',
+            'curl -s http://localhost/v1/memories/$ID',
             'curl -XPOST "$b/$m"',
             'b=http://localhost:15169; m=v1/memories; curl -d@payload.json "$b/$m"',
             'curl -XPOST %b%/%m%',
         )
         wrappers = (
+            "{script}",
             "bash -c '{script}'", "bash -lc '{script}'", "sh -c '{script}'",
             "zsh -lc '{script}'", "dash -c '{script}'", "cmd /c '{script}'",
             "powershell -Command '{script}'", "powershell -c '{script}'", "pwsh -c '{script}'",
@@ -261,6 +270,7 @@ class ReceiptFlow(RuntimeCase):
     def test_shell_read_only_and_unrelated_commands_remain_allowed(self):
         for command in ("git status", "echo '/v1/memories'", "printf 'rsrs remember fact'",
                         "rg -n '/v1/memories' hooks", "rg -n 'RuntimeClient.write(' hooks",
+                        "curl -s https://api.example.com/repos/$ID",
                         "curl -sS http://localhost/v1/memories", "curl -XGET http://localhost/v1/memories/id",
                         "curl -H 'Accept: application/json' http://localhost/v1/memories"):
             self.assertEqual(R.on_pre_tool_use({"tool_name": "Shell", "tool_input": {"command": command}}), "")

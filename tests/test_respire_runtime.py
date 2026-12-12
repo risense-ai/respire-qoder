@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-from respire_runtime import RuntimeClient, RuntimeError, TIMEOUTS, contains_secret
+from respire_runtime import RuntimeClient, RuntimeError, TIMEOUTS, _local, contains_secret
 
 
 IDENTITY = {"account_id": "test-account", "instance_id": "test-instance", "generation": 4}
@@ -95,6 +95,15 @@ class ClientTests(unittest.TestCase):
             action()
         self.assertEqual(raised.exception.code, code)
         return raised.exception
+
+    def test_local_requires_valid_loopback_address(self):
+        self.assertFalse(_local("http://127.999.999.999:15169"))
+        for host in ("localhost", "127.0.0.1", "127.1.2.3", "[::1]"):
+            with self.subTest(host=host):
+                self.assertTrue(_local("http://{}:15169".format(host)))
+        for host in ("192.168.1.1", "[2001:db8::1]", "example.com"):
+            with self.subTest(host=host):
+                self.assertFalse(_local("http://{}:15169".format(host)))
 
     def test_discovery_endpoint_and_file_bearer(self):
         self.endpoint()

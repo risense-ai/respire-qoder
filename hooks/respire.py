@@ -971,8 +971,12 @@ def _shell_payloads(tokens: list):
             if operator:
                 head = index + 1
                 continue
-            executable = value.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
-            prefix = words[head][0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+            executable = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if executable.endswith(".exe"):
+                executable = executable[:-4]
+            prefix = words[head][0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if prefix.endswith(".exe"):
+                prefix = prefix[:-4]
             if executable not in shells or (index != head and prefix not in ("env", "busybox", "command", "exec", "eval")):
                 continue
             for option_index in range(index if executable == "eval" else index + 1, len(words)):
@@ -1251,18 +1255,25 @@ def on_pre_tool_use(data: dict):
                 and not any(value.startswith("--pre") for value in values[1:])):
             return ""
         nested_tokens = []
-        for nested in _shell_payloads(tokens):
+        for nested in [tokens] + list(_shell_payloads(tokens)):
             nested_values = [token[0] for token in nested]
             has_http = any(value.replace("\\", "/").rsplit("/", 1)[-1].lower() in ("curl", "curl.exe", "wget", "wget.exe")
                            and (index == 0 or nested[index - 1][2]
                                 or nested_values[0] in ("env", "busybox", "command", "exec", "eval"))
                            for index, value in enumerate(nested_values))
             # Config files and interpolation can hide both the method and destination.
-            if has_http and (any(token[1] or re.search(r"%[^%\s]+%", token[0]) for token in nested)
-                             or any(value == "--config" or value.startswith("--config=")
-                                    or re.match(r"^-[^-]*K", value) for value in nested_values)):
+            http_intent = any(value.startswith(("--request", "--data", "--json", "--form", "--upload-file",
+                                               "--post-data", "--post-file", "--method", "--body-data", "--body-file"))
+                              or re.match(r"^-[^-]*[XdFT]", value) for value in nested_values)
+            memory_intent = re.search(r"/v1/(?:memories|diary)|/v1/[^\s]*[$`]",
+                                      unquote(" ".join(nested_values)), re.I)
+            if has_http and (any(value == "--config" or value.startswith("--config=")
+                                 or re.match(r"^-[^-]*K", value) for value in nested_values)
+                             or (nested is not tokens or http_intent or memory_intent)
+                             and any(token[1] or re.search(r"%[^%\s]+%", token[0]) for token in nested)):
                 return _guard_deny(GUARD_REASON)
-            nested_tokens.extend(nested)
+            if nested is not tokens:
+                nested_tokens.extend(nested)
         values.extend(token[0] for token in nested_tokens)
         text = unquote(" ".join(values)).lower().replace("\\", "/")
         # Normalize decoded paths before matching memory endpoints.
