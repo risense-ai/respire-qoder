@@ -1,5 +1,4 @@
 {
-  "rsrs": "",
   "recall_threshold": 0.0,
   "recall_limit": 20,
   "min_prompt_chars": 2,

@@ -17,7 +17,7 @@ Two modes:
   (header + item lines), counted in Unicode scalars -- what the model sees.
 - items: rendered ``- [score] title（id）`` lines in that text.
 - 命中 coverage: reference ids = the same query recalled directly at the
-  largest limit (raw CLI output, before the budget trim). coverage@k =
+  largest limit (raw Runtime output, before the budget trim). coverage@k =
   |rendered ids at k ∩ reference| / |reference|. It measures how much of the
   wide recall the narrow render keeps -- a retrieval-coverage number, not a
   correctness judgement.
@@ -25,15 +25,15 @@ Two modes:
   candidates it used. Adoption measures usefulness to the agent; it is NEVER
   evidence that a record is factually true. Reported separately as
   ``good-hit`` with its marked-query count; ``n/a`` when nothing is marked.
-- 延迟 latency: wall time of the replayed recall (includes CLI start-up);
+- 延迟 latency: wall time of the replayed recall (includes HTTP discovery);
   live per-turn latency comes from hook.log ``ms`` fields instead.
 - show 次数 (log mode): ``show`` events from PreToolUse. A "turn" is the
   window [this recall event, next recall event); a show inside the window
   counts toward that turn. No PostToolUse hook exists, so show duration is
   not measured -- counts only.
 
-Standard library only; no network, no writes to the memory store (replay is
-recall-only). Exit code is always 0: this is a diagnostic, not a gate.
+Standard library only. Replay uses Runtime HTTP reads and never writes memory.
+Errors propagate instead of being measured as successful empty recalls.
 """
 
 from __future__ import annotations
@@ -52,10 +52,6 @@ HOOK_PATH = os.path.join(REPO_ROOT, "hooks", "respire.py")
 #: ``- [3.49] title（78aab969）`` / optional `` →superseded`` suffix.
 _ID_RE = re.compile(r"（([0-9a-fA-F]{8})）")
 _ITEM_RE = re.compile(r"^- \[\d")
-#: query-log detail value: ``<ts> <query> cand=<ids> adopted=<..> good=<..> bad=<..>``
-_QUERY_LOG_RE = re.compile(
-    r"^(\S+)\s+(.*?)\s+cand=([^\s]*)\s+adopted=([^\s]*)\s+good=([^\s]*)\s+bad=([^\s]*)$"
-)
 _FIELD_RE = re.compile(r"\b(n|max|chars|every)=(-?\d+)")
 
 
@@ -241,53 +237,6 @@ def format_log_report(agg, skipped, path):
 # query batch sources
 # --------------------------------------------------------------------------- #
 
-def parse_query_log_value(value):
-    """One ``query-log`` detail value -> dict or None."""
-    match = _QUERY_LOG_RE.match(str(value or "").strip())
-    if not match:
-        return None
-    stamp, query, cand, adopted, good, bad = match.groups()
-
-    def ids(raw):
-        return [part for part in str(raw or "").split(",") if part and part != "-"]
-
-    return {
-        "ts": stamp,
-        "query": query.strip(),
-        "candidates": ids(cand),
-        "adopted": ids(adopted),
-        "good": ids(good),
-        "bad": ids(bad),
-    }
-
-
-def parse_query_log_doc(doc):
-    """Full ``rsrs query-log --json`` envelope -> list of query dicts.
-
-    The text rows live in ``items`` (``name="query"``); ``details`` is the
-    structured side-channel (candidates as full uuids) and only carries a
-    ``value`` string on older builds -- accept either shape.
-    """
-    out = []
-    if not isinstance(doc, dict):
-        return out
-    for item in doc.get("items") or []:
-        if not isinstance(item, dict) or item.get("name") != "query":
-            continue
-        parsed = parse_query_log_value(item.get("value"))
-        if parsed and parsed["query"]:
-            out.append(parsed)
-    if out:
-        return out
-    for item in doc.get("details") or []:
-        if not isinstance(item, dict):
-            continue
-        parsed = parse_query_log_value(item.get("value"))
-        if parsed and parsed["query"]:
-            out.append(parsed)
-    return out
-
-
 def queries_from_hook_log(events):
     """Fallback batch: ``q=`` fragments from recall-hit details (truncated at 40 chars)."""
     batch = []
@@ -458,52 +407,33 @@ def load_hook_module():
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load hook module at {HOOK_PATH}")
     module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, os.path.dirname(HOOK_PATH))
     spec.loader.exec_module(module)
     return module
 
 
 def make_live_fns(hook, limits):
-    """(render_fn, ref_fn) against the real rsrs CLI -- recall only, no writes."""
-    cfg = hook.load_config()
-    cfg = dict(cfg)
-    cfg["log"] = False           # replay must not touch the live hook.log
-    bin_path = hook.find_rsrs(cfg)
-    if not bin_path:
-        raise RuntimeError("rsrs engine not found (config rsrs= / PATH)")
-    max_limit = max(limits)
+    """Recall through Runtime; errors invalidate the measurement and propagate."""
+    cfg = dict(hook.load_config(), log=False)
+    runtime = hook.runtime_client()
     reference_cache = {}
 
     def render_fn(query, limit):
-        one = dict(cfg)
-        one["recall_limit"] = limit
-        started = time.time()
-        text = hook.do_recall(bin_path, query, one)
-        return text, round((time.time() - started) * 1000)
+        started = time.monotonic()
+        text = hook.do_recall(runtime, query, dict(cfg, recall_limit=limit), strict=True)
+        return text, round((time.monotonic() - started) * 1000)
 
     def ref_fn(query):
-        if query in reference_cache:
-            return reference_cache[query]
-        ids = []
-        try:
-            result = hook.run_rsrs(
-                bin_path,
-                ["recall", query, "--limit", str(max_limit), "--titles", "--json"],
-                hook.RECALL_T,
-            )
-            doc = json.loads(result.stdout) if result.stdout else {}
-            for detail in (doc.get("details") or []) if isinstance(doc, dict) else []:
-                if isinstance(detail, dict) and isinstance(detail.get("id"), str):
-                    ids.append(detail["id"][:8].lower())
-        except Exception:
-            ids = []
-        reference_cache[query] = ids
-        return ids
+        if query not in reference_cache:
+            hits = runtime.recall({"query": query, "top_k": max(limits)})["hits"]
+            reference_cache[query] = [hit["memory"]["id"][:8].lower() for hit in hits]
+        return reference_cache[query]
 
     return render_fn, ref_fn
 
 
 def load_batch(args, hook):
-    """Query batch from --queries-file, query-log, or hook.log (in that preference)."""
+    """Explicit query file or hook log; owner query-log contains metadata only."""
     if args.queries_file:
         with open(args.queries_file, "r", encoding="utf-8") as handle:
             batch = json.load(handle)
@@ -511,13 +441,10 @@ def load_batch(args, hook):
             raise ValueError("queries file must be a JSON list")
         return batch, f"file {args.queries_file}"
     if args.source == "query-log":
-        result = hook.run_rsrs(hook.find_rsrs(hook.load_config()) or "",
-                               ["query-log", "--limit", str(max(1, args.max_queries)),
-                                "--json"], hook.RECALL_T)
-        doc = json.loads(result.stdout) if result.stdout else {}
-        batch = parse_query_log_doc(doc)
-        if batch:
-            return batch[:args.max_queries], f"query-log, {len(batch)} entries"
+        doc = hook.runtime_client().request("GET", "/v1/query-log?limit=" + str(args.max_queries))
+        stats = doc["stats"]
+        raise ValueError(f"Runtime query-log has metadata only ({stats['total']} queries); "
+                         "supply --queries-file for replay or use --source hooklog")
     events, _ = load_hook_events(default_log_path())
     batch = queries_from_hook_log(events)
     return batch[:args.max_queries], f"hook.log q= fragments, {len(batch)} entries"

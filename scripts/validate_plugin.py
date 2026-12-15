@@ -114,11 +114,12 @@ def main() -> None:
             ok("skills/respire/SKILL.md")
 
     hook_py = os.path.join(ROOT, "hooks", "respire.py")
-    try:
-        py_compile.compile(hook_py, doraise=True)
-        ok("hooks/respire.py compiles")
-    except Exception as e:
-        fail(f"hook compile: {e}")
+    for relative in ("hooks/respire.py", "hooks/respire_runtime.py", "scripts/ab_metrics.py"):
+        try:
+            py_compile.compile(os.path.join(ROOT, relative), doraise=True)
+            ok(relative + " compiles")
+        except Exception as error:
+            fail(f"{relative}: {error}")
 
     src = open(hook_py, encoding="utf-8").read()
     if '"decision": "deny"' not in src:
@@ -138,7 +139,7 @@ def main() -> None:
 
     secret = re.compile(r"(sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
     for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__")]
+        dirnames[:] = [d for d in dirnames if d not in (".git", ".serena", "__pycache__")]
         for fn in filenames:
             if fn.startswith(".") and fn != ".gitignore":
                 continue

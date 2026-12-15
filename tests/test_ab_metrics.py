@@ -91,46 +91,23 @@ class HookLogTest(unittest.TestCase):
 
 
 class QueryBatchTest(unittest.TestCase):
-    def test_parse_query_log_value(self):
-        value = ('2026-11-04T06:13:23.704785027+00:00 respire 判级 提示词 '
-                 'cand=12db9c9a,0724579e adopted=- good=12db9c9a bad=-')
-        parsed = ab.parse_query_log_value(value)
-        self.assertEqual(parsed['ts'], '2026-11-04T06:13:23.704785027+00:00')
-        self.assertEqual(parsed['query'], 'respire 判级 提示词')
-        self.assertEqual(parsed['candidates'], ['12db9c9a', '0724579e'])
-        self.assertEqual(parsed['adopted'], [])
-        self.assertEqual(parsed['good'], ['12db9c9a'])
-        self.assertEqual(parsed['bad'], [])
+    def test_query_file_is_explicit_and_preserves_queries(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "queries.json"
+            path.write_text(json.dumps([{"query": "memory placement"}]), encoding="utf-8")
+            batch, source = ab.load_batch(SimpleNamespace(queries_file=str(path)), None)
+        self.assertEqual(batch, [{"query": "memory placement"}])
+        self.assertIn("file", source)
 
-    def test_parse_query_log_value_rejects_garbage(self):
-        self.assertIsNone(ab.parse_query_log_value('no envelope here'))
-
-    def test_parse_query_log_doc(self):
-        doc = {'details': [
-            {'value': '2026-11-04T00:00:00+00:00 deploy failed cand=aaaaaaaa adopted=- good=- bad=-'},
-            {'value': 'broken'},
-            'not a dict',
-        ]}
-        batch = ab.parse_query_log_doc(doc)
-        self.assertEqual(len(batch), 1)
-        self.assertEqual(batch[0]['query'], 'deploy failed')
-
-    def test_parse_query_log_doc_prefers_items_rows(self):
-        # Real envelope: query text lives in items[] (name="query"), details[]
-        # only carries structured candidate uuids.
-        doc = {
-            'items': [
-                {'name': 'query', 'status': 'ok',
-                 'value': '2026-11-04T06:13:23+00:00 respire 判级 cand=12db9c9a '
-                          'adopted=- good=- bad=-'},
-                {'name': 'other', 'value': 'ignored'},
-            ],
-            'details': [{'candidates': ['12db9c9a-ac4e-4973-b939-c8a5ee3ae1df']}],
-        }
-        batch = ab.parse_query_log_doc(doc)
-        self.assertEqual(len(batch), 1)
-        self.assertEqual(batch[0]['query'], 'respire 判级')
-        self.assertEqual(batch[0]['candidates'], ['12db9c9a'])
+    def test_query_log_metadata_is_not_replay_text(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        hook = Mock()
+        hook.runtime_client.return_value.request.return_value = {"items": [], "stats": {"total": 12}}
+        with self.assertRaisesRegex(ValueError, "metadata only"):
+            ab.load_batch(SimpleNamespace(queries_file=None, source="query-log", max_queries=50), hook)
+        hook.runtime_client.return_value.request.assert_called_once_with("GET", "/v1/query-log?limit=50")
 
     def test_queries_from_hook_log_dedupes_fragments(self):
         events = [

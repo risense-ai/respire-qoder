@@ -40,7 +40,7 @@ def verify_zip(data: bytes, tag: str, sha: str) -> None:
         for name in names:
             if name.startswith('/') or '\\' in name or '..' in name.split('/'):
                 raise ValueError('Unsafe ZIP member')
-            if '__pycache__' in name.split('/') or name.endswith(('.pyc', '/hook.log')):
+            if any(part in name.split('/') for part in ('__pycache__', '.serena')) or name.endswith(('.pyc', '/hook.log')):
                 raise ValueError('Runtime/development state in package')
         manifest = json.loads(archive.read('.qoder-plugin/plugin.json'))
         if manifest.get('name') != 'respire-qoder' or manifest.get('version') != tag[1:]:
@@ -48,7 +48,7 @@ def verify_zip(data: bytes, tag: str, sha: str) -> None:
         hook = archive.read('hooks/respire.py').decode()
         if not re.search(r'^VERSION = "' + re.escape(tag[1:]) + r'"$', hook, re.M):
             raise ValueError('Tag does not match hook VERSION')
-        for required in ('hooks/hooks.json', 'LICENSE', 'README.md', 'skills/respire/SKILL.md'):
+        for required in ('hooks/hooks.json', 'hooks/respire_runtime.py', 'LICENSE', 'README.md', 'skills/respire/SKILL.md'):
             archive.read(required)
 
 
@@ -98,11 +98,9 @@ Source commit: {sha}
 
 The ZIP contains only committed files from this exact tag/commit; its comment records the SHA. Recovery never packages the current main in place of an older tag.
 
-Install: extract the ZIP and use `qoder plugins install <absolute plugin directory>`, or import it in Qoder Desktop. The engine is installed separately with `npm i -g rsrs-cli@latest`.
+Install: extract the ZIP and use `qoder plugins install <absolute plugin directory>`, or import it in Qoder Desktop. Install and run the Respire host Runtime separately as described in README.md.
 
-Verification: CI runs package validation and isolated credential-guard tests with temporary stub engines, including a required normal-input positive control and a dead-stub negative control. No real rsrs engine, user database or host installation is used. CI tests the workflow revision; recovery packages an existing tag without executing that tag's code.
-
-The original 0.6.8 source received independent Linux isolation verification: 15 PASS / 0 FAIL, plus a dead-stub control returning 12 failures and exit 1. Windows .cmd, macOS and the real host were not independently exercised in that original audit. The full legacy test_hooks.sh suite was not run; its author-reported eight baseline failures were not independently reproduced. The new isolated CI entry does not establish real-host acceptance or full legacy-suite success. Credential detection remains heuristic.
+Verification: CI runs package validation and the Python unittest suite against isolated loopback Runtime fixtures on Linux, Windows and macOS. No user database or host installation is used. CI tests the workflow revision; recovery packages an existing tag without executing that tag's code. These checks do not establish real-host acceptance. Credential detection remains heuristic.
 
 sha256 {digest}
 '''

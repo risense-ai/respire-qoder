@@ -20,7 +20,7 @@ def package(version='0.6.8', comment=SHA, extra=None):
         archive.comment = comment.encode()
         archive.writestr('.qoder-plugin/plugin.json', json.dumps({'name':'respire-qoder','version':version}))
         archive.writestr('hooks/respire.py', 'VERSION = "' + version + '"\n')
-        for name in ('hooks/hooks.json', 'README.md', 'LICENSE', 'skills/respire/SKILL.md'):
+        for name in ('hooks/hooks.json', 'hooks/respire_runtime.py', 'README.md', 'LICENSE', 'skills/respire/SKILL.md'):
             archive.writestr(name, '{}')
         if extra:
             # ZipInfo's constructor normalizes backslashes on Windows. Set the
@@ -42,7 +42,7 @@ class ReleasePolicy(unittest.TestCase):
                 release.verify_zip(data, 'v0.6.8', SHA)
 
     def test_unsafe_archive_is_rejected(self):
-        for name in ('../escape', '/absolute', 'hooks\\escape', 'hooks/hook.log', 'hooks/__pycache__/x'):
+        for name in ('../escape', '/absolute', 'hooks\\escape', 'hooks/hook.log', 'hooks/__pycache__/x', '.serena/cache/symbols.pkl'):
             with self.subTest(name=name):
                 data = package(extra=name)
                 self.assertIn(name.encode(), data)
