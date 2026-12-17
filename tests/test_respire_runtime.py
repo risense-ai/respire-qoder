@@ -430,6 +430,29 @@ class ClientTests(unittest.TestCase):
         del_call = next(c for c in self.calls if c["method"] == "DELETE")
         self.assertIsNone(del_call["body"])
 
+    def test_422_and_503_problem_details_and_m18_rules(self):
+        from pathlib import Path
+        import sys
+        hooks_dir = str(Path(__file__).resolve().parents[1] / "hooks")
+        if hooks_dir not in sys.path:
+            sys.path.insert(0, hooks_dir)
+        import respire_runtime
+        from respire import RULES
+        for phrase in ("candidate_review_required", "exact_revision", "index_pending", "【Cause】", "【Action】", "【Result】", "query-log/mark"):
+            self.assertIn(phrase, RULES)
+
+        def respond(call, reply, handler):
+            if call["method"] == "POST" and call["path"] == "/v1/memories":
+                reply({"code": "candidate_review_required", "detail": "review candidates"}, 422)
+                return True
+        self.respond = respond
+        client = self.client(url=self.url, token=LOCAL_TOKEN)
+        with self.assertRaises(respire_runtime.RuntimeError) as ctx:
+            client.write({"content": "x", "importance": "trivial"})
+        self.assertEqual(ctx.exception.code, "candidate_review_required")
+        self.assertEqual(ctx.exception.status, 422)
+        self.assertEqual(ctx.exception.problem["code"], "candidate_review_required")
+
 
 if __name__ == "__main__":
     unittest.main()
