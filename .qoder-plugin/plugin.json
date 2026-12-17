@@ -1,7 +1,7 @@
 {
   "name": "respire-qoder",
   "displayName": "respire Memory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Memory for Qoder through the host Runtime /v1 API. Recalls titles before answers, reviews placement for explicit storage requests, and reminds the agent to save durable facts. Local encrypted storage and optional cloud sync are managed by the host application. No CLI or package installation is required.",
   "author": {
     "name": "risense-ai"
