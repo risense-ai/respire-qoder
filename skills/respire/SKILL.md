@@ -40,11 +40,16 @@ entry point, recall same-topic candidates, and read their full bodies. The
 duplicate same-topic siblings or silently discard unresolved candidates.
 
 New important records and all merges require a real `parent_id` whose full body
-you have reviewed. If no suitable parent exists, remain pending and report missing
+you have reviewed. Abort writes if any `show` is truncated/failed or Runtime returns
+`503 index_pending`. If Runtime returns `422 candidate_review_required`, review
+candidates and pass `exact_revision` (or `expected_revision` on `update`), or use
+`update`/`merge`. If no suitable parent exists, remain pending and report missing
 placement information. Never force, invent a parent or downgrade importance to
 bypass placement. Respect the engine's read-only, paused and disabled policy.
-Use fact-sentence titles, one matter per record and the literal body markers
-required by engine policy.
+Use fact-sentence titles, one matter per record and canonical markers `【Cause】`,
+`【Action】`, `【Result】` on separate lines (and `【Trigger】` when applicable;
+legacy `【原因】`/`【操作】`/`【结果】`/`【触发】` remain readable on recall). On `request_id != null`
+after reading full bodies, submit positive `POST /v1/query-log/mark` (`source: "model"`).
 
 ## Guarded Runtime writes
 
