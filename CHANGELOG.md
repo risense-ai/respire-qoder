@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — 2026-12-17
+
+- Migrate hooks, maintenance, and `ab_metrics.py` off `rsrs` CLI to direct Runtime `/v1/*` HTTP API (`respire_runtime.py`).
+- Fix empty-body `DELETE /v1/memories/{id}` scope verification in `respire_runtime.py` so deletions do not inject a JSON body.
+
 ## 0.6.25 — 2026-11-17
 
 ### Added

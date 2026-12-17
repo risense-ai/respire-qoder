@@ -418,6 +418,18 @@ class ClientTests(unittest.TestCase):
         self.error("invalid_target", lambda: self.client(url=self.url, port=self.port))
         self.error("invalid_url", lambda: self.client(url="https://user:synthetic@example.invalid"))
 
+    def test_empty_delete_verifies_scope_without_body(self):
+        def respond(call, reply, handler):
+            if call["method"] == "DELETE" and call["path"] == "/v1/memories/00000000-0000-0000-0000-000000000001":
+                handler.send_response(204)
+                handler.end_headers()
+                return True
+        self.respond = respond
+        client = self.client(url=self.url, token=LOCAL_TOKEN)
+        self.assertIsNone(client.request("DELETE", "/v1/memories/00000000-0000-0000-0000-000000000001"))
+        del_call = next(c for c in self.calls if c["method"] == "DELETE")
+        self.assertIsNone(del_call["body"])
+
 
 if __name__ == "__main__":
     unittest.main()
