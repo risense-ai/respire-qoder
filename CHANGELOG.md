@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 — 2026-12-18
+
+- Upgrade to M18 memory governance, 422/503 ProblemDetails handling, and English SSOT (#22).
+
 ## 1.0.1 — 2026-12-17
 
 - Migrate hooks, maintenance, and `ab_metrics.py` off `rsrs` CLI to direct Runtime `/v1/*` HTTP API (`respire_runtime.py`).
