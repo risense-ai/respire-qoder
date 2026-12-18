@@ -18,7 +18,7 @@ from urllib.parse import quote, unquote
 
 from respire_runtime import RuntimeClient, RuntimeError as RuntimeFailure, contains_secret
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 # Runtime requests stay inside the host's 20-second hook window.
 RECALL_T = 14
